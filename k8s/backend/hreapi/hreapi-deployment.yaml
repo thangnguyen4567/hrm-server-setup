@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hreapi
+  namespace: hrm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hreapi
+  template:
+    metadata:
+      labels:
+        app: hreapi
+    spec:
+      containers:
+      - name: hreapi
+        image: k8s-hreapi
+        imagePullPolicy: Never
+        volumeMounts:
+          - name: resources-volume
+            mountPath: "/app/Resources"
+          - name: config-volume
+            mountPath: "/app/Config"
+          - name: log-volume
+            mountPath: "/app/Logs"
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+      volumes:
+      - name: log-volume
+        persistentVolumeClaim:
+          claimName: log-pvc
+      - name: resources-volume
+        persistentVolumeClaim:
+          claimName: resources-pvc
+      - name: config-volume
+        persistentVolumeClaim:
+          claimName: config-pvc

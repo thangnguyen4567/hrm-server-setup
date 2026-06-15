@@ -1,0 +1,65 @@
+grafana:
+  service:
+    type: NodePort
+    nodePort: 32000   # chọn port (30000–32767)
+
+    persistence:
+      enabled: true
+      existingClaim: grafana-pvc
+
+prometheus:
+  service:
+    type: NodePort
+    nodePort: 32005
+
+  prometheusSpec:
+    volumes:
+      - name: oauth-secret
+        hostPath:
+          path: /home/vnr/HRM_Core/VNG_K8S/k8s/monitoring/prometheus_client_secret
+          type: File
+
+    containers:
+      - name: prometheus
+        volumeMounts:
+          - name: oauth-secret
+            mountPath: /etc/prometheus/secrets/client-secret
+
+    additionalScrapeConfigs:
+      - job_name: 'vnr-evaluation-api'
+        scrape_interval: 30s
+        scrape_timeout: 10s
+        metrics_path: /metrics
+
+        oauth2:
+          token_url: http://identity-service.hrm.svc.cluster.local:8080/connect/token
+          client_id: prometheus_metrics_scraper
+          client_secret_file: /etc/prometheus/secrets/client-secret
+          scopes:
+            - api
+
+        static_configs:
+          - targets:
+              - evaapi-service.hrm.svc.cluster.local:8080
+            labels:
+              service: evaluation-api
+              tier: backend
+              version: v1
+
+      - job_name: 'vnr-system-api'
+        scrape_interval: 30s
+        metrics_path: /metrics
+
+        oauth2:
+          token_url: http://identity-service.hrm.svc.cluster.local:8080/connect/token
+          client_id: prometheus_metrics_scraper
+          client_secret_file: /etc/prometheus/secrets/client-secret
+          scopes:
+            - api
+
+        static_configs:
+          - targets:
+              - sysapi-service.hrm.svc.cluster.local:8080
+            labels:
+              service: system-api
+              tier: backend

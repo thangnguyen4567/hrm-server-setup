@@ -1,0 +1,33 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-gateway
+  namespace: hrm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nginx-gateway 
+  template:
+    metadata:
+      labels:
+        app: nginx-gateway
+    spec:
+      containers:
+      - name: nginx
+        image: k8s-nginx
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 80
+        env:
+        - name: SERVER_NAME
+          value: "stg-hrmcore.vnrlocal.com"
+
+        volumeMounts:
+        - name: nginx-config
+          mountPath: /etc/nginx/templates
+
+      volumes:
+      - name: nginx-config
+        configMap:
+          name: nginx-config

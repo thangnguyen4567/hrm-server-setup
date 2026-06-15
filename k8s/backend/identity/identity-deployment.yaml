@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity
+  namespace: hrm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: identity
+  template:
+    metadata:
+      labels:
+        app: identity
+    spec:
+      containers:
+      - name: identity
+        image: k8s-identity
+        imagePullPolicy: Never
+        volumeMounts:
+          - name: config-volume
+            mountPath: "/app/Config"
+          - name: log-volume
+            mountPath: "/app/Logs"
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+      volumes:
+      - name: log-volume
+        persistentVolumeClaim:
+          claimName: log-pvc
+      - name: config-volume
+        persistentVolumeClaim:
+          claimName: config-pvc

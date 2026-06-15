@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: evaapi-service
+  namespace: hrm
+spec:
+  selector:
+    app: evaapi
+  ports:
+  - port: 8080
+    nodePort: 32003
+    # targetPort: 8080
+  type: NodePort

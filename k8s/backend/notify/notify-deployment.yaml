@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notify
+  namespace: hrm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notify
+  template:
+    metadata:
+      labels:
+        app: notify
+    spec:
+      containers:
+      - name: notify
+        image: k8s-notify
+        imagePullPolicy: Never
+        volumeMounts:
+          - name: config-volume
+            mountPath: "/app/Config"
+          - name: log-volume
+            mountPath: "/app/Logs"
+          - name: resources-volume
+            mountPath: "/app/Resources"
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+      volumes:
+      - name: log-volume
+        persistentVolumeClaim:
+          claimName: log-pvc
+      - name: config-volume
+        persistentVolumeClaim:
+          claimName: config-pvc
+      - name: resources-volume
+        persistentVolumeClaim:
+          claimName: resources-pvc

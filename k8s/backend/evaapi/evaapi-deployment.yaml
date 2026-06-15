@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evaapi
+  namespace: hrm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: evaapi
+  template:
+    metadata:
+      labels:
+        app: evaapi
+    spec:
+      containers:
+      - name: evaapi
+        image: k8s-evaapi
+        imagePullPolicy: Never
+        volumeMounts:
+          - name: resources-volume
+            mountPath: "/app/Resources"
+          - name: config-volume
+            mountPath: "/app/Config"
+          - name: log-volume
+            mountPath: "/app/Logs"
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+          limits:
+            cpu: 2
+            memory: "2Gi"
+
+      volumes:
+      - name: resources-volume
+        persistentVolumeClaim:
+          claimName: resources-pvc
+      - name: config-volume
+        persistentVolumeClaim:
+          claimName: config-pvc
+      - name: log-volume
+        persistentVolumeClaim:
+          claimName: log-pvc

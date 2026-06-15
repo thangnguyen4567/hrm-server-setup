@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-config
+  namespace: hrm
+data:
+  postgresql.conf: |
+    listen_addresses = '*'
+    max_connections = 100
+
+  pg_hba.conf: |
+    host all all 0.0.0.0/0 md5

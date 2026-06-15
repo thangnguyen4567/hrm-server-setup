@@ -1,0 +1,15 @@
+# This file is used to create a persistent volume claim for the resources directory
+# This is used to store the resources for the backend services
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: packages-pvc
+  namespace: hrm
+spec:
+  volumeName: packages-pv
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: standard

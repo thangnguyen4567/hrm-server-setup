@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sharedapi
+  namespace: hrm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sharedapi
+  template:
+    metadata:
+      labels:
+        app: sharedapi
+    spec:
+      hostAliases:
+      - ip: "10.96.41.33"
+        hostnames:
+        - "hrmcore.vnrlocal.com"
+      containers:
+      - name: sharedapi
+        image: k8s-sharedapi
+        imagePullPolicy: Never
+        volumeMounts:
+          - name: config-volume
+            mountPath: "/app/Config"
+          - name: resources-volume
+            mountPath: "/app/Resources"
+          - name: sql-volume
+            mountPath: "/app/SQL"
+          - name: log-volume
+            mountPath: "/app/Logs"
+          - name: packages-volume
+            mountPath: "/app/packages"
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+          limits:
+            cpu: 2
+            memory: "2Gi"
+      volumes:
+      - name: log-volume
+        persistentVolumeClaim:
+          claimName: log-pvc
+      - name: config-volume
+        persistentVolumeClaim:
+          claimName: config-pvc
+      - name: resources-volume
+        persistentVolumeClaim:
+          claimName: resources-pvc
+      - name: sql-volume
+        persistentVolumeClaim:
+          claimName: sql-pvc
+      - name: packages-volume
+        persistentVolumeClaim:
+          claimName: packages-pvc

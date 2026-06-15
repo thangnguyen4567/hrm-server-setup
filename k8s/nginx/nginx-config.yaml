@@ -1,0 +1,244 @@
+# ConfigMap giữ nguyên nội dung ${SERVER_NAME}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-config
+  namespace: hrm
+data:
+  default.conf.template:        # ← đổi tên thành .template
+    |
+    server {
+        listen 80;
+        server_name ${SERVER_NAME};
+
+        # ssl_certificate     /home/vnr/HRM_Core/SSL/domain.vnrlocal.pem;
+        # ssl_certificate_key /home/vnr/HRM_Core/SSL/vnrlocal.com.key;
+
+        ssl_protocols       TLSv1.2 TLSv1.3;
+        ssl_ciphers         HIGH:!aNULL:!MD5;
+
+        # Tăng buffer cho proxy (giống bản HA)
+        proxy_buffer_size       128k;
+        proxy_buffers           4 256k;
+        proxy_busy_buffers_size 256k;
+
+        # Tăng max header size
+        proxy_buffering         on;
+        proxy_max_temp_file_size 0;
+        large_client_header_buffers 8 16k;
+
+        # Frontend
+        location / {
+            proxy_pass http://127.0.0.1:5001;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection keep-alive;
+            proxy_set_header   Host $host;
+            proxy_cache_bypass $http_upgrade;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+        }
+
+        # SharedAPI
+        location /proxy/shared/ {
+            rewrite ^/proxy/shared/(.*)$ /$1 break;
+            proxy_pass http://sharedapi-service.hrm.svc.cluster.local:8080/;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection keep-alive;
+            proxy_set_header   Host $host;
+            proxy_cache_bypass $http_upgrade;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+        }
+
+        # HreAPI
+        location /proxy/hre/ {
+            rewrite ^/proxy/hre/(.*)$ /$1 break;
+            proxy_pass http://hreapi-service.hrm.svc.cluster.local:8080/;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection keep-alive;
+            proxy_set_header   Host $host;
+            proxy_cache_bypass $http_upgrade;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+        }
+
+        # EvaAPI
+        location /proxy/eva/ {
+            rewrite ^/proxy/eva/(.*)$ /$1 break;
+            proxy_pass http://evaapi-service.hrm.svc.cluster.local:8080/;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection keep-alive;
+            proxy_set_header   Host $host;
+            proxy_cache_bypass $http_upgrade;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+        }
+
+        location /identity/ {
+            # rewrite ^/identity(/|$)(.*)$ /$2 break;
+            proxy_pass http://identity-service.hrm.svc.cluster.local:8080;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection keep-alive;
+            proxy_set_header   Host $host;
+            proxy_cache_bypass $http_upgrade;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-From  $remote_addr;           # {RemoteIpAddress}
+            proxy_set_header X-Forwarded-Host  ${SERVER_NAME};
+        }
+
+        # Worker
+        location /worker/ {
+            proxy_pass http://worker-service.hrm.svc.cluster.local:8080/;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection keep-alive;
+            proxy_set_header   Host $host;
+            proxy_cache_bypass $http_upgrade;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+        }
+
+        # Notify (có websocket)
+        location /proxy/notify/ {
+            rewrite ^/proxy/notify/(.*)$ /$1 break;
+            proxy_pass http://notify-service.hrm.svc.cluster.local:8080;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection keep-alive;
+            proxy_set_header   Host $host;
+            proxy_cache_bypass $http_upgrade;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+
+            proxy_set_header Connection "upgrade";
+            proxy_read_timeout 86400;
+        }
+
+        # SysAPI
+        location /proxy/sys/ {
+            rewrite ^/proxy/sys/(.*)$ /$1 break;
+            proxy_pass http://sysapi-service.hrm.svc.cluster.local:8080;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection keep-alive;
+            proxy_set_header   Host $host;
+            proxy_cache_bypass $http_upgrade;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+        }
+
+        # Healthcheck
+        location /health/ {
+            proxy_pass http://health-service.hrm.svc.cluster.local:8080;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection keep-alive;
+            proxy_set_header   Host $host;
+            proxy_cache_bypass $http_upgrade;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+        }
+
+        # location /monitor/ {
+        #     proxy_pass http://grafana.monitoring.svc.cluster.local:80;
+        #     proxy_http_version 1.1;
+        #     proxy_set_header   Upgrade $http_upgrade;
+        #     proxy_set_header   Connection keep-alive;
+        #     proxy_set_header   Host $host;
+        #     proxy_cache_bypass $http_upgrade;
+        #     proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+        #     proxy_set_header   X-Forwarded-Proto $scheme;
+        # }
+
+        location /harbor/ {
+            proxy_pass http://172.21.35.5:30002;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection keep-alive;
+            proxy_set_header   Host $host;
+            proxy_cache_bypass $http_upgrade;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+        }
+    }
+
+    # Serve frontend nội bộ qua 5001
+    server {
+        listen 5001 default_server;
+        
+        #root /usr/share/nginx/html;
+        root /usr/share/nginx/html;
+        index index.html;
+
+        # Main frontend (WebUI)
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+
+        # Module Federation manifest
+        location ~* ^/(mf-manifest\.json|mf-stats\.json)$ {
+            expires -1;
+            add_header Cache-Control "public, max-age=0, must-revalidate";
+        }
+        
+        # >>> Redirect có slash NGAY TẠI LỚP 443
+        # location = /process-app {
+        #     return 301 /process-app/;
+        # }
+
+        # # ProcessUI frontend
+        # location ^~ /process-app/ {
+        #     alias /usr/share/nginx/html-process/;
+        #     index index.html;
+        #     try_files $uri $uri/ /process-app/index.html;
+        # }
+        
+      
+        # Fix lỗi load các file .mjs
+        location ~* \.mjs$ {
+            types { }
+            default_type application/javascript;
+            expires -1;
+            add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate" always;
+            add_header Pragma "no-cache" always;
+        }
+        
+        # Không cache JSON trong ProcessUI
+        # location ~* ^/process-app/.*\.(json)$ {
+        #     alias /usr/share/nginx/html-process/;
+        #     expires -1;
+        #     add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate" always;
+        #     add_header Pragma "no-cache" always;
+        # }
+        
+        # Cache static assets (but not JSON config files)
+        location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+        }
+
+        # Các file có hash trong apps → cache dài
+        # location ~* ^/apps/.*/.*\.[a-f0-9]{8,}\.(js|css)$ {
+        #     expires 1y;
+        #     add_header Cache-Control "public, max-age=31536000, immutable";
+        # }
+
+        # Asset không hash → cache vừa phải
+        location ^~ /assets/ {
+            expires 1d;
+            add_header Cache-Control "public, max-age=86400";
+        }
+        
+        # Don't cache JSON config files - exclude ProcessUI which has its own rule
+        location ~* ^/(?!process-app/).*\.(json)$ {
+            expires -1;
+            add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate" always;
+            add_header Pragma "no-cache" always;
+        }
+    }
