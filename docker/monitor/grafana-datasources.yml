@@ -1,0 +1,30 @@
+apiVersion: 1
+
+datasources:
+  - name: Loki-stg
+    type: loki
+    uid: Loki-stg
+    access: proxy
+    url: http://loki-stg:3100
+    isDefault: true
+    jsonData:
+      maxLines: 1000
+
+  - name: Loki-dev
+    type: loki
+    uid: Loki-dev
+    access: proxy
+    url: http://loki-dev:3100
+    isDefault: false
+    jsonData:
+      maxLines: 1000
+  
+  - name: Prometheus
+    type: prometheus
+    uid: Prometheus
+    access: proxy
+    url: http://172.21.35.5:9090
+    isDefault: false
+    jsonData:
+      maxLines: 1000
+

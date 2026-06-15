@@ -1,0 +1,122 @@
+version: '3.8'
+
+services:
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    hostname: prometheus
+    restart: always
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./Prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./Prometheus/client_secret:/etc/prometheus/secrets/client_secret:ro
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+    environment:
+      - TZ=Asia/Ho_Chi_Minh
+    networks:
+      - monitoring
+
+    # Labels for service discovery
+    labels:
+      - "prometheus.io/scrape=true"
+      - "prometheus.io/port=9090"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  promtail:
+    image: grafana/promtail:3.5.0
+    container_name: promtail
+    restart: always
+    command:
+      [
+        "-config.file=/etc/promtail/promtail-config.yml",
+        "-config.expand-env=true",
+      ]
+    # Note: When using network_mode: host, ports mapping is not needed
+    # Promtail will listen on port 9080 directly on host
+    environment:
+      - LOKI_URL=http://172.21.35.5:3100/loki/api/v1/push
+      - ENVIRONMENT=local
+      - NODE_NAME=hrm-core-app
+    volumes:
+      - ./promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - /home/vnr/source/HRM_Core/BackEnd/Logs:/var/log/hrm:ro
+      - /home/vnr/source/HRM_Core/docker/nginx/log:/var/log/nginx:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - promtail_data:/var/lib/promtail
+    # Use host network to access external Loki server (172.21.55.6)
+    # This allows Promtail to use the host's network stack and routing
+    # Note: With host network, container can access external networks directly
+    networks:
+      - monitoring
+
+    # Loki - Log aggregation system
+  loki-stg:
+    image: grafana/loki:2.9.3
+    container_name: loki-stg
+    restart: always
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/tmp/loki
+    networks:
+      - monitoring
+
+  loki-dev:
+    image: grafana/loki:2.9.3
+    container_name: loki-dev
+    restart: always
+    ports:
+      - "3101:3100"
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/tmp/loki
+    networks:
+      - monitoring
+  # Grafana - Log visualization dashboard
+  grafana:
+    image: grafana/grafana:11.0.0
+    container_name: grafana
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin@123}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - TZ=Asia/Ho_Chi_Minh
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - ./grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./grafana-dev-dashboard.json:/etc/grafana/provisioning/dashboards/hrm-dev-dashboard.json:ro
+      - ./grafana-dev-prometheus.json:/etc/grafana/provisioning/dashboards/hrm-dev-prometheus-dashboard.json:ro
+      - ./grafana-stg-dashboard.json:/etc/grafana/provisioning/dashboards/hrm-stg-dashboard.json:ro
+      - ./grafana-stg-prometheus.json:/etc/grafana/provisioning/dashboards/hrm-stg-prometheus-dashboard.json:ro
+    # Grafana needs to access both Prometheus and Loki for data sources
+    networks:
+      - monitoring
+    depends_on:
+      - loki
+      - prometheus
+
+networks:
+  monitoring:
+    driver: bridge
+

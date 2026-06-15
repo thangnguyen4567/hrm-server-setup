@@ -1,0 +1,357 @@
+version: "3.8"
+
+services:
+  # Shared API Service
+  sharedapi:
+    build:
+      context: ..
+      dockerfile: docker/services/VNR.Service.Shared.Api/Dockerfile
+    container_name: sharedapi
+    restart: always
+    ports:
+      - "8081:8080"
+    environment:
+      ALLOW_INSECURE_TOKEN_VALIDATION: "true"
+      Serilog__FileSink__Enabled: ${SERILOG_FILESINK_ENABLED:-true}
+      # TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ../BackEnd/Config:/app/Config:ro
+      - ../BackEnd/Resources:/app/Resources
+      - ../BackEnd/SQL:/app/SQL:ro
+      - ../BackEnd/Logs:/app/Logs
+      - ../BackEnd/packages:/app/packages
+      - /home/vnr/localCA/vnrlocal.com:/usr/local/share/ca-certificates:ro
+    entrypoint:
+      [
+        "/bin/sh",
+        "-c",
+        "ls -l /usr/local/share/ca-certificates; update-ca-certificates || true; exec dotnet VNR.Service.Shared.Api.dll",
+      ]
+    networks:
+      - hrm
+    # depends_on:
+    #   - redis
+    # Note: inotify limits must be increased on host system (see fix-inotify-limits.sh)
+
+  # HRE API Service
+  hreapi:
+    build:
+      context: ..
+      dockerfile: docker/services/VNR.Service.HRE.Api/Dockerfile
+    container_name: hreapi
+    restart: always
+    ports:
+      - "8082:8080"
+    environment:
+      ALLOW_INSECURE_TOKEN_VALIDATION: "true"
+      Serilog__FileSink__Enabled: ${SERILOG_FILESINK_ENABLED:-true}
+      # TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ../BackEnd/Config:/app/Config:ro
+      - ../BackEnd/Resources:/app/Resources
+      - ../BackEnd/SQL:/app/SQL:ro
+      - ../BackEnd/Logs:/app/Logs
+      - /home/vnr/localCA/vnrlocal.com:/usr/local/share/ca-certificates:ro
+    entrypoint:
+      [
+        "/bin/sh",
+        "-c",
+        "ls -l /usr/local/share/ca-certificates; update-ca-certificates || true; exec dotnet VNR.Service.HRE.Api.dll",
+      ]
+    networks:
+      - hrm
+    depends_on:
+      # - redis
+      - sharedapi
+    # Note: inotify limits must be increased on host system (see fix-inotify-limits.sh)
+
+  # Evaluation API Service
+  evaapi:
+    build:
+      context: ..
+      dockerfile: docker/services/VNR.Service.Evaluation.Api/Dockerfile
+    container_name: evaapi
+    restart: always
+    ports:
+      - "8083:8080"
+    environment:
+      ALLOW_INSECURE_TOKEN_VALIDATION: "true"
+      Serilog__FileSink__Enabled: ${SERILOG_FILESINK_ENABLED:-true}
+      # TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ../BackEnd/Config:/app/Config:ro
+      - ../BackEnd/Resources:/app/Resources
+      - ../BackEnd/SQL:/app/SQL:ro
+      - ../BackEnd/Logs:/app/Logs
+      - /home/vnr/localCA/vnrlocal.com:/usr/local/share/ca-certificates:ro
+    entrypoint:
+      [
+        "/bin/sh",
+        "-c",
+        "ls -l /usr/local/share/ca-certificates; update-ca-certificates || true; exec dotnet VNR.Service.Evaluation.Api.dll",
+      ]
+    networks:
+      - hrm
+    depends_on:
+      # - redis
+      - sharedapi
+    # Note: inotify limits must be increased on host system (see fix-inotify-limits.sh)
+
+  # System API Service
+  sysapi:
+    build:
+      context: ..
+      dockerfile: docker/services/VNR.Service.System.Api/Dockerfile
+    container_name: sysapi
+    restart: always
+    ports:
+      - "8084:8080"
+    environment:
+      ALLOW_INSECURE_TOKEN_VALIDATION: "true"
+      Serilog__FileSink__Enabled: ${SERILOG_FILESINK_ENABLED:-true}
+      # TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ../BackEnd/Config:/app/Config:ro
+      - ../BackEnd/Resources:/app/Resources
+      - ../BackEnd/SQL:/app/SQL:ro
+      - ../BackEnd/Logs:/app/Logs
+      - /home/vnr/localCA/vnrlocal.com:/usr/local/share/ca-certificates:ro
+    entrypoint:
+      [
+        "/bin/sh",
+        "-c",
+        "ls -l /usr/local/share/ca-certificates; update-ca-certificates || true; exec dotnet VNR.Service.System.Api.dll",
+      ]
+    networks:
+      - hrm
+    depends_on:
+      # - redis
+      - sharedapi
+    # Note: inotify limits must be increased on host system (see fix-inotify-limits.sh)
+
+  # Notification API Service
+  notify:
+    build:
+      context: ..
+      dockerfile: docker/services/VNR.Service.Notification.Api/Dockerfile
+    container_name: notify
+    restart: always
+    ports:
+      - "8085:8080"
+    environment:
+      ALLOW_INSECURE_TOKEN_VALIDATION: "true"
+      Serilog__FileSink__Enabled: ${SERILOG_FILESINK_ENABLED:-true}
+      # TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ../BackEnd/Config:/app/Config:ro
+      - ../BackEnd/Resources:/app/Resources
+      - ../BackEnd/SQL:/app/SQL:ro
+      - ../BackEnd/Logs:/app/Logs
+      - /home/vnr/localCA/vnrlocal.com:/usr/local/share/ca-certificates:ro
+    entrypoint:
+      [
+        "/bin/sh",
+        "-c",
+        "ls -l /usr/local/share/ca-certificates; update-ca-certificates || true; exec dotnet VNR.Service.Notification.Api.dll",
+      ]
+    networks:
+      - hrm
+    depends_on:
+      # - redis
+      - sharedapi
+    # Note: inotify limits must be increased on host system (see fix-inotify-limits.sh)
+
+  # Identity Server Service
+  identity:
+    build:
+      context: ..
+      dockerfile: docker/services/VNR.Service.IdentityServer.Identity/Dockerfile
+    container_name: identity
+    restart: always
+    ports:
+      - "8087:8080"
+    environment:
+      ALLOW_INSECURE_TOKEN_VALIDATION: "true"
+      Serilog__FileSink__Enabled: ${SERILOG_FILESINK_ENABLED:-true}
+      # TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ../BackEnd/Config:/app/Config:ro
+      - ../BackEnd/Resources:/app/Resources
+      - ../BackEnd/SQL:/app/SQL:ro
+      - ../BackEnd/Logs:/app/Logs
+      - ../BackEnd/packages:/app/packages
+      - /home/vnr/localCA/vnrlocal.com:/usr/local/share/ca-certificates:ro
+    entrypoint:
+      [
+        "/bin/sh",
+        "-c",
+        "ls -l /usr/local/share/ca-certificates; update-ca-certificates || true; exec dotnet VNR.Service.IdentityServer.Identity.dll",
+      ]
+    networks:
+      - hrm
+    depends_on:
+      # - redis
+      - sharedapi
+    # Note: inotify limits must be increased on host system (see fix-inotify-limits.sh)
+
+
+    # Worker Host Service (Background Service - No HTTP endpoint)
+  
+  worker:
+    build:
+      context: ..
+      dockerfile: docker/services/VNR.Hosting.WorkerHost/Dockerfile
+    container_name: worker
+    restart: always
+    environment:
+      Serilog__FileSink__Enabled: ${SERILOG_FILESINK_ENABLED:-true}
+      # TZ: Asia/Ho_Chi_Minh
+    # Worker services không cần expose ports ra ngoài
+    # Chúng chạy background và chỉ giao tiếp nội bộ qua network
+    volumes:
+      - ../BackEnd/Config:/app/Config:ro
+      - ../BackEnd/Resources:/app/Resources
+      - ../BackEnd/SQL:/app/SQL:ro
+      - ../BackEnd/Logs:/app/Logs
+    networks:
+      - hrm
+    # Worker services chạy như background services, không cần HTTP endpoint
+    # Loại bỏ depends_on redis nếu redis đã được comment
+
+  # Worker Service - General Background Worker
+  workergeneral:
+    build:
+      context: ..
+      dockerfile: docker/services/VNR.Service.Worker/Dockerfile
+    container_name: workergeneral
+    restart: always
+    environment:
+      Serilog__FileSink__Enabled: ${SERILOG_FILESINK_ENABLED:-true}
+      # TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ../BackEnd/Config:/app/Config:ro
+      - ../BackEnd/Resources:/app/Resources
+      - ../BackEnd/SQL:/app/SQL:ro
+      - ../BackEnd/Logs:/app/Logs
+    networks:
+      - hrm
+    depends_on:
+      - sharedapi
+
+  # Worker Service - Evaluation Background Worker
+  workereva:
+    build:
+      context: ..
+      dockerfile: docker/services/VNR.Service.Worker.Eva/Dockerfile
+    container_name: workereva
+    restart: always
+    environment:
+      Serilog__FileSink__Enabled: ${SERILOG_FILESINK_ENABLED:-true}
+      # TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ../BackEnd/Config:/app/Config:ro
+      - ../BackEnd/Resources:/app/Resources
+      - ../BackEnd/SQL:/app/SQL:ro
+      - ../BackEnd/Logs:/app/Logs
+    networks:
+      - hrm
+
+  # Health Checks UI Service
+  # health:
+  #   build:
+  #     context: ..
+  #     dockerfile: docker/services/VNR.Monitoring.HealthChecks.UI/Dockerfile
+  #   container_name: health
+  #   restart: always
+  #   ports:
+  #     - "8089:8080"
+  #   environment:
+  #     Serilog__FileSink__Enabled: ${SERILOG_FILESINK_ENABLED:-true}
+  #   volumes:
+  #     - ../BackEnd/Config:/app/Config:ro
+  #     - ../BackEnd/Resources:/app/Resources
+  #     - ../BackEnd/SQL:/app/SQL:ro
+  #     - ../BackEnd/Logs:/app/Logs
+  #   networks:
+  #     - hrm
+  # depends_on:
+  #   - redis
+  # Note: inotify limits must be increased on host system (see fix-inotify-limits.sh)
+
+  # Nginx Reverse Proxy
+  nginx:
+    build:
+      context: ..
+      dockerfile: docker/Frontend/Web.Dockerfile
+    container_name: nginx
+    restart: always
+    ports:
+      - "7080:80"
+      - "443:443"
+    # environment:
+    #   TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ./Frontend/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - /home/vnr/HRM_Core/SSL:/etc/nginx/ssl:ro # Mount SSL certificates for *.vnrlocal.com
+      # Mount frontend files để có hot-reload
+      # Mount WebUI trực tiếp, ProcessUI vào thư mục tạm và copy trong entrypoint
+      - ../FrontEnd/VNR.Core.WebUI:/usr/share/nginx/html-webui:ro
+      - ../FrontEnd/VNR.Core.ProcessUI:/usr/share/nginx/html-process:ro
+      - /home/vnr/source/HRM_CORE/docker/nginx/log:/var/log/nginx
+    networks:
+      - hrm
+    depends_on:
+      - sharedapi
+      - hreapi
+      - evaapi
+      - sysapi
+      - notify
+      - identity
+
+  # Redis Cache
+  redis:
+    image: redis:8-alpine
+    container_name: redis
+    command: ["redis-server", "--requirepass", "asd@123"]
+    restart: always
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "asd@123", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - hrm
+
+  # PostgreSQL Database (commented out - will be added later)
+  postgres:
+    image: postgres:17-alpine
+    container_name: postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    restart: always
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - hrm
+
+volumes:
+  pgdata:
+    name: hrm_pgdata
+networks:
+  hrm:
+    name: hrm-network
+    driver: bridge
+    external: true # Sử dụng network từ utilities/docker-compose.yml
+

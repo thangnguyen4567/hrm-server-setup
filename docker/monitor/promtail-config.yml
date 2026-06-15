@@ -1,0 +1,144 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /var/lib/promtail/positions.yaml
+
+clients:
+  - url: ${LOKI_URL}
+
+scrape_configs:
+
+  # ─────────────────────────────────────────────
+  # 1. Thu thập log qua Docker socket (stdout/stderr của tất cả container)
+  # ─────────────────────────────────────────────
+  - job_name: docker-containers
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+        filters:
+          - name: name
+            values:
+              - sharedapi
+              - hreapi
+              - evaapi
+              - sysapi
+              - notify
+              - identity
+              - worker
+              - workergeneral
+              - workereva
+              - nginx
+    relabel_configs:
+      # Lấy tên container làm label
+      - source_labels: [__meta_docker_container_name]
+        regex: "/(.*)"
+        target_label: container
+      # Lấy image làm label
+      - source_labels: [__meta_docker_container_image_name]
+        target_label: image
+      # Gán job theo tên container
+      - source_labels: [__meta_docker_container_name]
+        regex: "/(.*)"
+        target_label: job
+        replacement: "docker/$1"
+      # Gán environment label
+      - target_label: environment
+        replacement: ${ENVIRONMENT}
+      # Gán node label
+      - target_label: node
+        replacement: ${NODE_NAME}
+    pipeline_stages:
+      # Parse JSON log nếu có (Serilog structured logging) - best effort, không drop nếu không phải JSON
+      - json:
+          expressions:
+            level: level
+            message: message
+            timestamp: timestamp
+            requestId: RequestId
+            sourceContext: SourceContext
+      # Map level sang label (chỉ set nếu parse được)
+      - labels:
+          level:
+          sourceContext:
+      # Dùng timestamp từ log nếu parse được
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+          fallback_formats:
+            - "2006-01-02T15:04:05.999999999Z07:00"
+            - "2006-01-02 15:04:05.999"
+
+  # ─────────────────────────────────────────────
+  # 2. Thu thập file log từ BackEnd/Logs (fallback cho file sink)
+  # ─────────────────────────────────────────────
+  - job_name: hrm-file-logs
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: hrm-file-logs
+          environment: ${ENVIRONMENT}
+          node: ${NODE_NAME}
+          __path__: /var/log/hrm/**/*.log
+    pipeline_stages:
+      - multiline:
+          firstline: '^\d{4}-\d{2}-\d{2}'
+          max_wait_time: 3s
+      - json:
+          expressions:
+            level: level
+            message: message
+            timestamp: Timestamp
+      - labels:
+          level:
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+          fallback_formats:
+            - "2006-01-02T15:04:05.999999999Z07:00"
+            - "2006-01-02 15:04:05.999"
+
+  # ─────────────────────────────────────────────
+  # 3. Thu thập Nginx access log + error log
+  # ─────────────────────────────────────────────
+  - job_name: nginx-access
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: nginx-access
+          container: nginx
+          environment: ${ENVIRONMENT}
+          node: ${NODE_NAME}
+          __path__: /var/log/nginx/access.log
+    pipeline_stages:
+      - regex:
+          expression: '^(?P<remote_addr>\S+) - (?P<remote_user>\S+) \[(?P<time_local>[^\]]+)\] "(?P<method>\S+) (?P<path>\S+) \S+" (?P<status>\d{3}) (?P<body_bytes_sent>\d+)'
+      - labels:
+          method:
+          status:
+      - timestamp:
+          source: time_local
+          format: "02/Jan/2006:15:04:05 -0700"
+
+  - job_name: nginx-error
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: nginx-error
+          container: nginx
+          level: error
+          environment: ${ENVIRONMENT}
+          node: ${NODE_NAME}
+          __path__: /var/log/nginx/error.log
+    pipeline_stages:
+      - regex:
+          expression: '^(?P<time_local>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?P<level>\w+)\]'
+      - labels:
+          level:
+      - timestamp:
+          source: time_local
+          format: "2006/01/02 15:04:05"

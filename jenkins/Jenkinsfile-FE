@@ -1,0 +1,188 @@
+pipeline {
+    agent any
+
+    environment {
+        CREDENTIAL       = "fdafefcf-9ad2-4a97-a199-8721807b4fec"
+        GIT_BRANCH       = "projects/VNGG/dev"
+        VNR_TFS_FE       = "http://hcm-srv-tfscore01:8080/tfs/DefaultCollection/VNR.Solution/_git/VNR.Solution.Frontend"
+
+        // Server deploy
+        SERVER_IP        = "${IP_SEVER_55_5}"
+        SERVER_USER      = "vnr"
+        SERVER_PASS      = "${PASS_SEVER_55_5}"
+        SERVER_FE_ROOT   = "/home/vnr/source/HRM_CORE/FrontEnd"
+
+        // Thư mục output build (nx build-vng:prod mặc định ra dist/)
+        BUILD_OUT        = "${WORKSPACE}/dist/apps/shell"
+
+        // Node.js — cài local vào ~/.nodejs, không cần root
+        NODE_VERSION     = "24"
+        NODE_INSTALL_DIR = "${HOME}/.nodejs"
+        PATH             = "${HOME}/.nodejs/bin:${env.PATH}"
+    }
+
+    stages {
+
+        // ─────────────────────────────────────────────
+        // 1. Checkout source
+        // ─────────────────────────────────────────────
+        stage('Checkout') {
+            steps {
+                script {
+                    sh """
+                        echo '172.21.55.10 hcm-srv-tfscore01' >> /etc/hosts
+                    """
+                    checkout([
+                        $class: 'GitSCM',
+                        branches: [[name: "${env.GIT_BRANCH}"]],
+                        userRemoteConfigs: [[
+                            credentialsId: "${env.CREDENTIAL}",
+                            url: "${env.VNR_TFS_FE}"
+                        ]],
+                        extensions: [[$class: 'CloneOption', depth: 1]]
+                    ])
+
+                    env.GIT_COMMIT = sh(
+                        returnStdout: true,
+                        script: 'git rev-parse --short HEAD'
+                    ).trim()
+
+                    echo "🔖 GIT_COMMIT: ${env.GIT_COMMIT}"
+                }
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 2. Cài Node.js nếu chưa có
+        //    Dùng nvm (Node Version Manager), cài vào ~/.nodejs
+        //    Không cần root / sudo
+        //    Lần đầu ~1-2 phút, lần sau skip ngay vì đã có sẵn
+        // ─────────────────────────────────────────────
+        stage('Setup Node') {
+            steps {
+                sh """
+                    if [ -f "${NODE_INSTALL_DIR}/bin/node" ]; then
+                        echo "✅ Node đã có: \$( ${NODE_INSTALL_DIR}/bin/node -v ) | npm: \$( ${NODE_INSTALL_DIR}/bin/npm -v )"
+                    else
+                        echo "=== ⬇️  Cài Node.js ${NODE_VERSION} ==="
+                        # Dùng nvm để cài node không cần root
+                        export NVM_DIR="${HOME}/.nvm"
+                        if [ ! -s "\${NVM_DIR}/nvm.sh" ]; then
+                            curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+                        fi
+                        . "\${NVM_DIR}/nvm.sh"
+                        nvm install ${NODE_VERSION}
+                        nvm use ${NODE_VERSION}
+
+                        # Symlink vào NODE_INSTALL_DIR để PATH luôn resolve đúng
+                        mkdir -p ${NODE_INSTALL_DIR}/bin
+                        ln -sf "\$(nvm which ${NODE_VERSION})" ${NODE_INSTALL_DIR}/bin/node
+                        ln -sf "\$(dirname \$(nvm which ${NODE_VERSION}))/npm" ${NODE_INSTALL_DIR}/bin/npm
+                        ln -sf "\$(dirname \$(nvm which ${NODE_VERSION}))/npx" ${NODE_INSTALL_DIR}/bin/npx
+
+                        echo "✅ Cài xong: \$( ${NODE_INSTALL_DIR}/bin/node -v ) | npm: \$( ${NODE_INSTALL_DIR}/bin/npm -v )"
+                    fi
+                """
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 3. Kiểm tra .npmrc (private registry)
+        // ─────────────────────────────────────────────
+        stage('Verify .npmrc') {
+            steps {
+                sh '''
+                    echo "=== 👤 User: $(whoami) | HOME: $HOME | PWD: $(pwd) | Node: $(node -v) | npm: $(npm -v) ==="
+                    if [ -f ".npmrc" ]; then
+                        echo "✅ Tồn tại .npmrc"
+                        ls -la .npmrc
+                        if grep -q $'\\r' .npmrc; then
+                            echo "⚠️ CÓ CRLF - auto fix..."
+                            sed -i 's/\\r//' .npmrc
+                        else
+                            echo "✅ Line ending OK (LF)"
+                        fi
+                        echo "--- Nội dung (ẩn token) ---"
+                        cat .npmrc | sed -E 's/(_password|_authToken)=.*/\\1=HIDDEN/'
+                    else
+                        echo "❌ KHÔNG có .npmrc!"
+                        exit 1
+                    fi
+                    echo "=== Registry hiện tại ==="
+                    npm config get registry
+                    npm config get @hrm-frontend-workspace:registry || true
+                '''
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 4. Install dependencies
+        // ─────────────────────────────────────────────
+        stage('Install') {
+            steps {
+                dir("${WORKSPACE}") {
+                    sh '''
+                        echo "=== 📦 npm install ==="
+                        echo "Node: $(node -v) | NPM: $(npm -v)"
+                        npm i --legacy-peer-deps
+                        npx kendo-ui-license activate
+                        echo "✅ Install xong!"
+                    '''
+                }
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 5. Build production
+        // ─────────────────────────────────────────────
+        stage('Build') {
+            steps {
+                dir("${WORKSPACE}") {
+                    sh '''
+                        echo "=== 🏗️  Build production ==="
+                        npx nx reset
+                        npm run build-vng:prod
+                        echo "✅ Build xong!"
+                    '''
+                }
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 6. Deploy lên server
+        //    - Backup bản hiện tại
+        //    - Replace bằng bản build mới
+        // ─────────────────────────────────────────────
+        stage('Deploy') {
+            steps {
+                sh """
+                    echo "=== 🗑️  Xóa file cũ trong VNR.Core.WebUI (giữ lại thư mục assets) ==="
+                    sshpass -p '${SERVER_PASS}' ssh -o StrictHostKeyChecking=no -p 22 ${SERVER_USER}@${SERVER_IP} \
+                        "find ${SERVER_FE_ROOT}/VNR.Core.WebUI -mindepth 1 -maxdepth 1 ! -name 'assets' -exec rm -rf {} + && \\
+                         echo '✅ Xóa xong!'"
+
+                    echo "=== 📤 Copy build output lên server ==="
+                    sshpass -p '${SERVER_PASS}' scp -o StrictHostKeyChecking=no -r \
+                        ${BUILD_OUT}/. \
+                        ${SERVER_USER}@${SERVER_IP}:${SERVER_FE_ROOT}/VNR.Core.WebUI/
+
+                    echo "✅ Deploy FE hoàn tất!"
+                """
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "🎉 FE Pipeline thành công! Commit: ${env.GIT_COMMIT}"
+        }
+        failure {
+            echo "❌ FE Pipeline THẤT BẠI! Commit: ${env.GIT_COMMIT}"
+        }
+        // always {
+        //     // Dọn workspace sau mỗi build để tiết kiệm dung lượng
+        //     cleanWs(patterns: [[pattern: 'node_modules/**', type: 'INCLUDE'],
+        //                        [pattern: 'dist/**',         type: 'INCLUDE']])
+        // }
+    }
+}

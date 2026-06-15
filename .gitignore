@@ -1,0 +1,7 @@
+/BackEnd/Logs/*
+/BackEnd/Resources/*
+/BackEnd/Services/*
+/BackEnd/SQL/*
+/BackEnd/packages/*
+/FrontEnd/VNR.Core.WebUI/*
+/docker/nginx/log/*

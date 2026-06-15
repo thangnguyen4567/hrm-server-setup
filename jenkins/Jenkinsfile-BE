@@ -1,0 +1,546 @@
+// ─────────────────────────────────────────────────────────────
+// Hàm @NonCPS: parse JSON không tuần tự hóa Matcher vào CPS
+// ─────────────────────────────────────────────────────────────
+
+/** Trích ID từ response WIQL */
+@NonCPS
+def parseIds(String json) {
+    def data = new groovy.json.JsonSlurper().parseText(json)
+    def items = data['workItems'] ?: []
+    return items.collect { it['id']?.toString() }.findAll { it }
+}
+
+/** Làm sạch tên người dùng TFS (bỏ thẻ HTML và phần email trong ngoặc nhọn) */
+@NonCPS
+def cleanAssigned(String raw) {
+    if (!raw) return 'Unassigned'
+    return raw.replaceAll(/<[^>]*>/, '')
+              .replaceAll(/\s*<[^>]*>\s*/, '')
+              .replaceAll(/"[^"]*"/, '')
+              .trim() ?: 'Unassigned'
+}
+
+/**
+ * Parse batch workitems response (có $expand=relations).
+ * Trả về list map: [id, title, state, assigned, deadline, doneDate, childIds]
+ */
+@NonCPS
+def parseUSWithRelations(String json) {
+    def slurper = new groovy.json.JsonSlurper()
+    def data    = slurper.parseText(json)
+    def items   = []
+    data?.value?.each { wi ->
+        def f        = wi['fields'] ?: [:]
+        def childIds = []
+        wi['relations']?.each { rel ->
+            if (rel?.get('rel') == 'System.LinkTypes.Hierarchy-Forward') {
+                def parts = rel['url']?.split('/')
+                if (parts) childIds << parts[-1]
+            }
+        }
+        def closedDate   = f['Microsoft.VSTS.Common.ClosedDate']?.toString()?.take(10) ?: ''
+        def resolvedDate = f['Microsoft.VSTS.Common.ResolvedDate']?.toString()?.take(10) ?: ''
+        def iterPath     = f['System.IterationPath']?.toString() ?: ''
+        def sprintLabel  = iterPath.contains('\\') ? iterPath.tokenize('\\')[-1] : iterPath
+        items << [
+            id       : wi['id']?.toString() ?: '',
+            title    : f['System.Title']?.toString() ?: 'N/A',
+            state    : f['System.State']?.toString() ?: 'N/A',
+            assigned : cleanAssigned(f['System.AssignedTo']?.toString()),
+            deadline : f['VNR.Agile.Deadline']?.toString()?.take(10) ?: '',
+            doneDate : closedDate ?: resolvedDate,
+            sprint   : sprintLabel,
+            childIds : childIds
+        ]
+    }
+    return items
+}
+
+/**
+ * Parse batch workitems response (không cần relations).
+ * Trả về list map: [id, title, state, assigned, doneDate]
+ */
+@NonCPS
+def parseTaskItems(String json) {
+    def slurper = new groovy.json.JsonSlurper()
+    def data    = slurper.parseText(json)
+    def items   = []
+    data?.value?.each { wi ->
+        def f            = wi['fields'] ?: [:]
+        def closedDate   = f['Microsoft.VSTS.Common.ClosedDate']?.toString()?.take(10) ?: ''
+        def resolvedDate = f['Microsoft.VSTS.Common.ResolvedDate']?.toString()?.take(10) ?: ''
+        items << [
+            id      : wi['id']?.toString() ?: '',
+            title   : f['System.Title']?.toString() ?: 'N/A',
+            state   : f['System.State']?.toString() ?: 'N/A',
+            assigned: cleanAssigned(f['System.AssignedTo']?.toString()),
+            deadline: f['VNR.Agile.Deadline']?.toString()?.take(10) ?: '',
+            doneDate: closedDate ?: resolvedDate
+        ]
+    }
+    return items
+}
+
+/** Xây badge HTML cho state */
+@NonCPS
+def stateBadge(String state) {
+    def color = '#6c757d' // default grey
+    if (state in ['Done', 'Closed'])   color = '#28a745'
+    else if (state == 'Resolved')      color = '#17a2b8'
+    else if (state == 'Active')        color = '#007bff'
+    else if (state == 'New')           color = '#ffc107'
+    return "<span style='background:${color};color:#fff;padding:2px 8px;border-radius:10px;font-size:12px'>${state}</span>"
+}
+
+pipeline {
+    agent any
+
+    environment {
+        CREDENTIAL         = "fdafefcf-9ad2-4a97-a199-8721807b4fec"
+        GIT_BRANCH         = "projects/VNR/dev"
+        VNR_TFS_BE         = "http://hcm-srv-tfscore01:8080/tfs/DefaultCollection/VNR.Solution/_git/VNR.Solution.Backend"
+
+        // Server deploy
+        SERVER_IP          = "${IP_SERVER_55_5}"
+        SERVER_USER        = "vnr"
+        SERVER_PASS        = "${PASS_SERVER_55_5}"
+        SERVER_BE_ROOT     = "/home/vnr/source/HRM_CORE/BackEnd"
+
+        // Publish output trên Jenkins agent
+        PUBLISH_DIR        = "${WORKSPACE}/publish"
+
+        // Dotnet SDK — cài local vào ~/.dotnet, không cần root, không cần Docker
+        DOTNET_VERSION                        = "8.0"
+        DOTNET_INSTALL_DIR                    = "${HOME}/.dotnet"
+        PATH                                  = "${HOME}/.dotnet:${HOME}/.dotnet/tools:${env.PATH}"
+        // Fix lỗi "Couldn't find a valid ICU package" trên Linux không có libicu
+        DOTNET_SYSTEM_GLOBALIZATION_INVARIANT = "1"
+
+        // TFS
+        TFS_BASE_URL   = "http://hcm-srv-tfscore01:8080/tfs"
+        TFS_COLLECTION = "DefaultCollection"
+        TFS_PROJECT    = "d843bf83-4100-4784-a186-1253b2da05e6"
+        TFS_PAT        = "xpauo65q5bdlli3bhars32gcc7jslcv7vqzrjpuluh3dlpwtgwla"
+        TFS_SPRINT     = "VNR.Solution\\Sprint 15"
+        DEV_URL        = "https://dev-hrmcore.vnrlocal.com/"
+
+        // Email
+        EMAIL_RECIPIENTS = """
+            thang.nguyen@vnresource.org,
+            tuan.huaminh@vnresource.org,
+            tuyen.lethikim@vnresource.org,
+            hieu.tran@vnresource.org,
+            khanh.vantuan@vnresource.org,
+            son.lyhoang@vnresource.org,
+            tung.nguyenthanh@vnresource.org,
+            dat.nguyenquoc@vnresource.org,
+            truong.nguyenxuan@vnresource.org,
+            vinh.phanthe@vnresource.org,
+            vu.nguyentuan@vnresource.org,
+            luan.nguyen@vnresource.vn,
+            tram.nguyen@vnresource.org,
+            cuong.nguyenchan@vnresource.org,
+            duy.le@vnresource.org,
+            hieu.nguyentrung@vnresource.org,
+            hien.pham@vnresource.vn,
+            hieu.nguyentrung@vnresource.org
+        """
+    }
+
+    stages {
+
+        // ─────────────────────────────────────────────
+        // 1. Checkout source
+        // ─────────────────────────────────────────────
+        stage('Checkout') {
+            steps {
+                script {
+                    checkout([
+                        $class: 'GitSCM',
+                        branches: [[name: "${env.GIT_BRANCH}"]],
+                        userRemoteConfigs: [[
+                            credentialsId: "${env.CREDENTIAL}",
+                            url: "${env.VNR_TFS_BE}"
+                        ]],
+                        extensions: [[$class: 'CloneOption', depth: 1]]
+                    ])
+
+                    env.GIT_COMMIT = sh(
+                        returnStdout: true,
+                        script: 'git rev-parse --short HEAD'
+                    ).trim()
+
+                    echo "🔖 GIT_COMMIT: ${env.GIT_COMMIT}"
+                }
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 2. Cài dotnet SDK nếu chưa có
+        //    Script chính thức của Microsoft, cài vào ~/.dotnet
+        //    Không cần root / sudo
+        //    Lần đầu ~2 phút, lần sau skip ngay vì đã có sẵn
+        // ─────────────────────────────────────────────
+        stage('Setup Dotnet') {
+            steps {
+                sh """
+                    if [ -f "${DOTNET_INSTALL_DIR}/dotnet" ]; then
+                        echo "✅ dotnet đã có: \$( ${DOTNET_INSTALL_DIR}/dotnet --version )"
+                    else
+                        echo "=== ⬇️  Cài dotnet SDK ${DOTNET_VERSION} ==="
+                        curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+                        chmod +x /tmp/dotnet-install.sh
+                        /tmp/dotnet-install.sh --channel ${DOTNET_VERSION} --install-dir ${DOTNET_INSTALL_DIR}
+                        echo "✅ Cài xong: \$( ${DOTNET_INSTALL_DIR}/dotnet --version )"
+                    fi
+                """
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 3. Dotnet Publish tất cả các service
+        // ─────────────────────────────────────────────
+        stage('Dotnet Publish') {
+            steps {
+                dir("${WORKSPACE}") {
+                    sh """
+                        echo "=== 🔨 Bắt đầu publish các service ==="
+                        mkdir -p ${PUBLISH_DIR}
+
+                        dotnet publish Src/Services/Evaluation/VNR.Service.Evaluation.Api/VNR.Service.Evaluation.Api.csproj \\
+                            -c Release -o ${PUBLISH_DIR}/VNR.Service.Evaluation.Api
+
+                        dotnet publish Src/Services/Shared/VNR.Service.Shared.Api/VNR.Service.Shared.Api.csproj \\
+                            -c Release -o ${PUBLISH_DIR}/VNR.Service.Shared.Api
+
+                        dotnet publish Src/Services/System/VNR.Service.System.Api/VNR.Service.System.Api.csproj \\
+                            -c Release -o ${PUBLISH_DIR}/VNR.Service.System.Api
+
+                        dotnet publish Src/Services/HRE/VNR.Service.HRE.Api/VNR.Service.HRE.Api.csproj \\
+                            -c Release -o ${PUBLISH_DIR}/VNR.Service.HRE.Api
+
+                        dotnet publish Src/Services/IdentityServer/VNR.Service.IdentityServer.Identity/VNR.Service.IdentityServer.Identity.csproj \\
+                            -c Release -o ${PUBLISH_DIR}/VNR.Service.IdentityServer.Identity
+
+                        dotnet publish Src/Hosting/VNR.Hosting.WorkerHost/VNR.Hosting.WorkerHost.csproj \\
+                            -c Release -o ${PUBLISH_DIR}/VNR.Hosting.WorkerHost
+
+                        dotnet publish Src/Services/Worker/VNR.Service.Worker/VNR.Service.Worker.csproj \\
+                            -c Release -o ${PUBLISH_DIR}/VNR.Service.Worker
+
+                        dotnet publish Src/Services/Worker/VNR.Service.Worker.Eva/VNR.Service.Worker.Eva.csproj \\
+                            -c Release -o ${PUBLISH_DIR}/VNR.Service.Worker.Eva
+
+                        dotnet publish Src/Services/Notification/VNR.Service.Notification.Api/VNR.Service.Notification.Api.csproj \\
+                            -c Release -o ${PUBLISH_DIR}/VNR.Service.Notification.Api
+
+                        echo "✅ Publish xong tất cả service!"
+                    """
+                }
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 4. Deploy Services lên server
+        //    - Xóa service cũ trước khi copy
+        //    - Copy publish output lên server qua scp
+        // ─────────────────────────────────────────────
+        stage('Deploy Services') {
+            steps {
+                script {
+                    def services = [
+                        'VNR.Service.Evaluation.Api',
+                        'VNR.Service.Shared.Api',
+                        'VNR.Service.System.Api',
+                        'VNR.Service.HRE.Api',
+                        'VNR.Service.IdentityServer.Identity',
+                        'VNR.Hosting.WorkerHost',
+                        'VNR.Service.Worker',
+                        'VNR.Service.Worker.Eva',
+                        'VNR.Service.Notification.Api'
+                    ]
+
+                    // Xóa toàn bộ service cũ trên server trong 1 lần SSH
+                    def removeCmd = services.collect { svc ->
+                        "rm -rf ${SERVER_BE_ROOT}/Services/${svc} && mkdir -p ${SERVER_BE_ROOT}/Services/${svc}"
+                    }.join(" && ")
+
+                    sh """
+                        echo "=== 🗑️  Xóa service cũ trên server ==="
+                        sshpass -p '${SERVER_PASS}' ssh -o StrictHostKeyChecking=no -p 22 ${SERVER_USER}@${SERVER_IP} "${removeCmd}"
+                        echo "✅ Xóa xong!"
+                    """
+
+                    // Copy từng service lên server
+                    services.each { svc ->
+                        sh """
+                            echo "=== 📤 Copy ${svc} ==="
+                            sshpass -p '${SERVER_PASS}' scp -o StrictHostKeyChecking=no -r \\
+                                ${PUBLISH_DIR}/${svc}/. \\
+                                ${SERVER_USER}@${SERVER_IP}:${SERVER_BE_ROOT}/Services/${svc}/
+                            echo "✅ ${svc} done!"
+                        """
+                    }
+                }
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 5. Copy packages, SQL, Resources lên server (replace)
+        // ─────────────────────────────────────────────
+        stage('Deploy Packages / SQL / Resources') {
+
+            steps {
+                sh """
+                    echo "=== 📦 Copy packages ==="
+                    sshpass -p '${SERVER_PASS}' scp -o StrictHostKeyChecking=no -r \\
+                        ${WORKSPACE}/packages/. \\
+                        ${SERVER_USER}@${SERVER_IP}:${SERVER_BE_ROOT}/packages/
+
+                    echo "=== 🗄️  Copy SQL ==="
+                    sshpass -p '${SERVER_PASS}' scp -o StrictHostKeyChecking=no -r \\
+                        ${WORKSPACE}/SQL/. \\
+                        ${SERVER_USER}@${SERVER_IP}:${SERVER_BE_ROOT}/SQL/
+
+                    echo "=== 🖼️  Copy Resources ==="
+                    sshpass -p '${SERVER_PASS}' scp -o StrictHostKeyChecking=no -r \\
+                        ${WORKSPACE}/Resources/. \\
+                        ${SERVER_USER}@${SERVER_IP}:${SERVER_BE_ROOT}/Resources/
+
+                    echo "✅ Copy hoàn tất!"
+                """
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 6. Docker Compose — restart toàn bộ services
+        // ─────────────────────────────────────────────
+        stage('Docker Compose Up') {
+            steps {
+                sh """
+                    echo "=== 🐳 Chạy docker compose up trên server ==="
+                    sshpass -p '${SERVER_PASS}' ssh -o StrictHostKeyChecking=no -p 22 ${SERVER_USER}@${SERVER_IP} \
+                        "cd /home/vnr/source/HRM_CORE/docker && docker compose up -d --build --force-recreate"
+                    echo "✅ Docker Compose hoàn tất!"
+                """
+            }
+        }
+
+        // ─────────────────────────────────────────────
+        // 7. Release Note — US + Tasks hoàn thành trong Sprint
+        // ─────────────────────────────────────────────
+        stage('TFS - Release Note') {
+            steps {
+                script {
+                    def TODAY    = new Date().format("yyyy-MM-dd")
+                    def AUTH        = sh(returnStdout: true, script: "printf '%s' ':${TFS_PAT}' | base64 | tr -d '\\n'").trim()
+                    def API_BASE = "${TFS_BASE_URL}/${TFS_COLLECTION}"
+                    def FIELDS_US   = "System.Id,System.Title,System.State,System.AssignedTo,Microsoft.VSTS.Scheduling.DueDate,Microsoft.VSTS.Common.ClosedDate,Microsoft.VSTS.Common.ResolvedDate"
+                    def FIELDS_TASK = "System.Id,System.Title,System.State,System.AssignedTo,Microsoft.VSTS.Common.ClosedDate,Microsoft.VSTS.Common.ResolvedDate"
+
+                    // ── 1. Lấy danh sách US done/resolved/closed trong sprint ──────
+                    def sprintPath = env.TFS_SPRINT
+                    def typeFilter  = "[System.WorkItemType] = 'User Story'"
+                    def stateFilter = " AND [System.State] IN ('Resolved', 'Closed', 'Done')"
+                    def sprintFilter = " AND [System.IterationPath] = '${sprintPath}'"
+                    def dateFilter  = " AND ([Microsoft.VSTS.Common.ClosedDate] >= @Today OR [Microsoft.VSTS.Common.ResolvedDate] >= @Today)"
+                    def usWiqlQuery = "SELECT [System.Id] FROM WorkItems WHERE ${typeFilter} ${stateFilter} ${sprintFilter} ${dateFilter} ORDER BY [System.Id] ASC"
+
+                    
+                    def usWiqlResp = httpRequest(
+                        url: "${API_BASE}/${TFS_PROJECT}/_apis/wit/wiql?\$top=200&api-version=2.0",
+                        httpMode: 'POST',
+                        contentType: 'APPLICATION_JSON',
+                        requestBody: groovy.json.JsonOutput.toJson([query: usWiqlQuery]),
+                        customHeaders: [[name: 'Authorization', value: "Basic ${AUTH}"]],
+                        quiet: true
+                    ).content
+    
+                    def usIds = parseIds(usWiqlResp)
+                    echo "🗂️  User Stories done trong sprint: ${usIds.size()}"
+
+                    // Map usId -> USInfo (title, state, assigned, deadline, doneDate, childIds[])
+                    def usMap = [:]
+
+                    if (!usIds.isEmpty()) {
+                        usIds.collate(50).each { batch ->
+                            def ids = batch.join(',')
+                            def detailResp = sh(returnStdout: true, script: """
+                                curl -s \\
+                                -H "Authorization: Basic ${AUTH}" \\
+                                "${API_BASE}/_apis/wit/workitems?ids=${ids}&%24expand=all&api-version=3.0"
+                            """).trim()
+                            parseUSWithRelations(detailResp).each { us ->
+                                usMap[us.id] = us
+                            }
+                        }
+                    }
+        
+                    // ── 2. Gom toàn bộ childId của các US ────────────────────────
+                    def allChildIds = [] as Set
+                    usMap.values().each { us -> allChildIds.addAll(us.childIds) }
+
+                    // Map taskId -> TaskInfo
+                    def taskMap = [:]
+                    // if (!allChildIds.isEmpty()) {
+                    //     allChildIds.toList().collate(50).each { batch ->
+                    //         def ids = batch.join(',')
+                    //         def detailResp = sh(returnStdout: true, script: """
+                    //             curl -s \\
+                    //             -H "Authorization: Basic ${AUTH}" \\
+                    //             "${API_BASE}/_apis/wit/workitems?ids=${ids}&api-version=3.0"
+                    //         """).trim()
+                    //         parseTaskItems(detailResp).each { t ->
+                    //             taskMap[t.id] = t
+                    //         }
+                    //     }
+                    // }
+
+                    // ── 4. Build HTML email ───────────────────────────────────────
+                    def usRowsHtml = ''
+
+                    if (usMap.isEmpty()) {
+                        usRowsHtml += "<tr><td colspan='8' style='text-align:center;color:#888;padding:16px'>Kh\u00f4ng c\u00f3 User Story n\u00e0o ho\u00e0n th\u00e0nh trong sprint hi\u1ec7n t\u1ea1i</td></tr>"
+                    } else {
+                        def usStt = 0
+                        usMap.values().each { us ->
+                            usStt++
+                            // ── US row ──
+                            usRowsHtml += "<tr style='background:#e8f0fe'>"
+                            usRowsHtml += "<td style='text-align:center;font-weight:bold'>${usStt}</td>"
+                            usRowsHtml += "<td style='white-space:nowrap'><a href='${TFS_BASE_URL}/${TFS_COLLECTION}/${TFS_PROJECT}/_workitems/edit/${us.id}' style='color:#1a56db;text-decoration:none;font-weight:bold'>#${us.id}</a></td>"
+                            usRowsHtml += "<td><strong>${us.title}</strong></td>"
+                            usRowsHtml += "<td style='text-align:center'>${stateBadge(us.state)}</td>"
+                            usRowsHtml += "<td>${us.assigned}</td>"
+                            usRowsHtml += "<td style='text-align:center;white-space:nowrap'>${sprintPath ?: '&#8212;'}</td>"
+                            usRowsHtml += "<td style='text-align:center;white-space:nowrap'>${us.deadline ?: '&#8212;'}</td>"
+                            usRowsHtml += "<td style='text-align:center;white-space:nowrap'>${us.doneDate ?: '&#8212;'}</td>"
+                            usRowsHtml += "</tr>"
+
+                            // ── Task rows ──
+                            def taskStt = 0
+                            us.childIds.each { cid ->
+                                def t = taskMap[cid]
+                                if (t) {
+                                    taskStt++
+                                    usRowsHtml += "<tr style='background:#f8f9fa'>"
+                                    usRowsHtml += "<td style='text-align:center;color:#888;font-size:12px'>${usStt}.${taskStt}</td>"
+                                    usRowsHtml += "<td style='white-space:nowrap;padding-left:24px'><a href='${TFS_BASE_URL}/${TFS_COLLECTION}/${TFS_PROJECT}/_workitems/edit/${t.id}' style='color:#555;text-decoration:none'>#${t.id}</a></td>"
+                                    usRowsHtml += "<td style='padding-left:24px;font-size:13px'>&#8627; ${t.title}</td>"
+                                    usRowsHtml += "<td style='text-align:center'>${stateBadge(t.state)}</td>"
+                                    usRowsHtml += "<td style='font-size:13px'>${t.assigned}</td>"
+                                    usRowsHtml += "<td style='text-align:center;white-space:nowrap'>${sprintPath ?: '&#8212;'}</td>"
+                                    usRowsHtml += "<td style='text-align:center;white-space:nowrap'>${t.deadline ?: '&#8212;'}</td>"
+                                    usRowsHtml += "<td style='text-align:center;white-space:nowrap;font-size:13px'>${t.doneDate ?: '&#8212;'}</td>"
+                                    usRowsHtml += "</tr>"
+                                }
+                            }
+                        }
+                    }
+
+                    def totalUS    = usMap.size()
+                    def totalTasks = usMap.values().inject(0) { acc, us ->
+                        acc + us.childIds.count { cid -> taskMap.containsKey(cid) }
+                    }
+
+                    def emailBody = """
+                        <html>
+                        <head>
+                        <meta charset="UTF-8">
+                        <style>
+                        body { font-family: Arial, sans-serif; font-size: 14px; color: #333; background: #f4f6fb; }
+                        .container { width: 100%; max-width: 100%; margin: 0 auto; background: #fff; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.1); overflow: hidden; }
+                        .header { background: linear-gradient(135deg,#2c7be5,#1a56db); color: #fff; padding: 24px 32px; }
+                        .header h2 { margin: 0 0 6px; font-size: 22px; }
+                        .header p  { margin: 0; opacity: .85; font-size: 13px; }
+                        .stats { display: flex; gap: 16px; padding: 16px 32px; background: #f0f4ff; border-bottom: 1px solid #dde3f0; }
+                        .stat-box { background: #fff; border-radius: 8px; padding: 10px 20px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+                        .stat-box .num { font-size: 26px; font-weight: bold; color: #2c7be5; }
+                        .stat-box .lbl { font-size: 12px; color: #777; }
+                        .section { padding: 24px 32px; }
+                        table { width: 100%; border-collapse: collapse; }
+                        th { background: #2c7be5; color: #fff; padding: 10px 12px; text-align: left; font-size: 13px; }
+                        td { padding: 9px 12px; border-bottom: 1px solid #edf0f7; vertical-align: middle; }
+                        .footer { padding: 16px 32px; background: #f8f9fa; border-top: 1px solid #edf0f7; font-size: 12px; color: #777; }
+                        </style>
+                        </head>
+                        <body>
+                        <div class="container">
+                        <!-- Header -->
+                        <div class="header">
+                            <h2>📦 Release Note — Evaluation</h2>
+                            <p>Ngày release: <strong>${TODAY}</strong> &nbsp;|&nbsp;
+                            Branch: <strong>${env.GIT_BRANCH}</strong> &nbsp;|&nbsp;
+                            Commit: <strong>${env.GIT_COMMIT}</strong></p>
+                            Link Test: <a style="color:white" href="${env.DEV_URL}">${env.DEV_URL}</a>
+                        </div>
+
+                        <!-- Stats -->
+                        <div class="stats">
+                            <div class="stat-box">
+                            <div class="num">${totalUS}</div>
+                            <div class="lbl">User Stories</div>
+                            </div>
+                            <div class="stat-box">
+                            <div class="num">${totalTasks}</div>
+                            <div class="lbl">Tasks</div>
+                            </div>
+                            <div class="stat-box">
+                            <div class="num">${TODAY}</div>
+                            <div class="lbl">Release Date</div>
+                            </div>
+                        </div>
+
+                        <!-- Table -->
+                        <div class="section">
+                            <table>
+                            <thead>
+                                <tr>
+                                <th style="width:40px">#</th>
+                                <th style="width:70px">ID</th>
+                                <th>Title</th>
+                                <th style="width:100px;text-align:center">State</th>
+                                <th style="width:140px">Assigned To</th>
+                                <th style="width:100px;text-align:center">Sprint</th>
+                                <th style="width:90px;text-align:center">Deadline</th>
+                                <th style="width:90px;text-align:center">Done Date</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${usRowsHtml.toString()}
+                            </tbody>
+                            </table>
+                        </div>
+
+                        <!-- Footer -->
+                        <div class="footer">
+                            🏗️ Build: <a href="${env.BUILD_URL}" style="color:#2c7be5">${env.BUILD_URL}</a>
+                            &nbsp;|&nbsp; Generated by Jenkins CI/CD
+                        </div>
+                        </div>
+                        </body>
+                        </html>
+                        """
+                    emailext(
+                        subject: "📦 [HRM][Evaluation] Thông báo release môi trường Develop — ${TODAY}",
+                        body: emailBody,
+                        mimeType: 'text/html',
+                        to: "${env.EMAIL_RECIPIENTS}"
+                    )
+                }
+            }
+        }
+    }
+    post {
+        success {
+            echo "🎉 BE Pipeline thành công! Commit: ${env.GIT_COMMIT}"
+        }
+        failure {
+            echo "❌ BE Pipeline THẤT BẠI! Commit: ${env.GIT_COMMIT}"
+        }
+        always {
+            // Dọn publish dir sau mỗi build để tiết kiệm dung lượng Jenkins agent
+            sh "rm -rf ${PUBLISH_DIR} || true"
+        }
+    }
+}

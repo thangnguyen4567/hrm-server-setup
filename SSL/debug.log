@@ -1,0 +1,2 @@
+[0103/163907.566:ERROR:registration_protocol_win.cc(108)] CreateFile: The system cannot find the file specified. (0x2)
+[0106/120406.865:ERROR:crashpad_client_win.cc(188)] crash server did not respond, self-terminating
